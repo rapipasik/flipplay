@@ -8,6 +8,7 @@ use App\Models\Media;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Storage;
 
 class MediaController extends Controller
 {
@@ -20,6 +21,7 @@ class MediaController extends Controller
             ->when($request->query('type'), function ($query, $type) {
                 $query->where('type', $type);
             })
+            ->latest()
             ->paginate(10);
 
         return MediaResource::collection($media);
@@ -33,6 +35,10 @@ class MediaController extends Controller
             $data['duration_minutes'] = null;
         } elseif ($data['type'] === 'Film') {
             $data['episodes'] = null;
+        }
+
+        if ($request->hasFile('thumbnail')) {
+            $data['thumbnail'] = $request->file('thumbnail')->store('thumbnails', 'public');
         }
 
         $media = Media::create($data);
@@ -60,6 +66,13 @@ class MediaController extends Controller
             $data['episodes'] = null;
         }
 
+        if ($request->hasFile('thumbnail')) {
+            if ($media->thumbnail) {
+                Storage::disk('public')->delete($media->thumbnail);
+            }
+            $data['thumbnail'] = $request->file('thumbnail')->store('thumbnails', 'public');
+        }
+
         $media->update($data);
 
         return new MediaResource($media);
@@ -67,6 +80,10 @@ class MediaController extends Controller
 
     public function destroy(Media $media): JsonResponse
     {
+        if ($media->thumbnail) {
+            Storage::disk('public')->delete($media->thumbnail);
+        }
+
         $media->delete();
 
         return response()->json([

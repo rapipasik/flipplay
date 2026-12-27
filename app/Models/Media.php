@@ -15,6 +15,7 @@ class Media extends Model
         'genre',
         'episodes',
         'duration_minutes',
+        'thumbnail',
     ];
 
     protected $casts = [

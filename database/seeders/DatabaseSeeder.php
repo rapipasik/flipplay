@@ -3,22 +3,13 @@
 namespace Database\Seeders;
 
 use App\Models\Media;
-use App\Models\User;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        User::factory()->create([
-            'name' => 'Raka',
-            'email' => 'raka@flipplay.test',
-        ]);
-
-        User::factory()->create([
-            'name' => 'Nadia',
-            'email' => 'nadia@flipplay.test',
-        ]);
+        $this->call(ResetFlipPlayUsersSeeder::class);
 
         $initialMedia = [
             [

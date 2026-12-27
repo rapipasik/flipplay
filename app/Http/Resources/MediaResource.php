@@ -14,6 +14,8 @@ class MediaResource extends JsonResource
             'title' => $this->title,
             'type' => $this->type,
             'genre' => $this->genre,
+            'thumbnail' => $this->thumbnail,
+            'thumbnail_url' => $this->thumbnail ? asset('storage/' . $this->thumbnail) : null,
             'details' => $this->type === 'Anime'
                 ? [
                     'episodes' => $this->episodes,

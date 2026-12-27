@@ -14,22 +14,22 @@ class StoreMediaRequest extends FormRequest
 
     public function rules(): array
     {
-        $isPatch = $this->isMethod('PATCH');
+        $isUpdate = $this->isMethod('PATCH') || $this->isMethod('PUT');
         $mediaId = $this->route('medium')?->id ?? $this->route('media')?->id;
 
         return [
             'title' => [
-                $isPatch ? 'sometimes' : 'required',
+                $isUpdate ? 'sometimes' : 'required',
                 'string',
                 'max:255',
                 Rule::unique('media', 'title')->ignore($mediaId),
             ],
             'type' => [
-                $isPatch ? 'sometimes' : 'required',
+                $isUpdate ? 'sometimes' : 'required',
                 Rule::in(['Anime', 'Film']),
             ],
             'genre' => [
-                $isPatch ? 'sometimes' : 'required',
+                $isUpdate ? 'sometimes' : 'required',
                 'string',
                 'max:255',
             ],
@@ -44,6 +44,12 @@ class StoreMediaRequest extends FormRequest
                 'required_if:type,Film',
                 'integer',
                 'min:1',
+            ],
+            'thumbnail' => [
+                'nullable',
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:2048',
             ],
         ];
     }
@@ -60,6 +66,9 @@ class StoreMediaRequest extends FormRequest
             'episodes.min' => 'Jumlah episode harus lebih besar dari 0.',
             'duration_minutes.required_if' => 'Durasi (menit) wajib diisi untuk jenis Film.',
             'duration_minutes.min' => 'Durasi harus lebih besar dari 0 menit.',
+            'thumbnail.image' => 'File thumbnail harus berupa gambar.',
+            'thumbnail.mimes' => 'Format thumbnail harus jpg, jpeg, png, atau webp.',
+            'thumbnail.max' => 'Ukuran thumbnail maksimal 2 MB.',
         ];
     }
 }
