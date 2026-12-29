@@ -16,4 +16,22 @@ class ExampleTest extends TestCase
 
         $response->assertStatus(200);
     }
+
+    public function test_each_frontend_route_renders_its_page_view(): void
+    {
+        $this->get('/dashboard')
+            ->assertOk()
+            ->assertSee('data-page="dashboard"', false)
+            ->assertSee('Satu tempat.');
+
+        $this->get('/collection')
+            ->assertOk()
+            ->assertSee('data-page="collection"', false)
+            ->assertSee('Koleksi yang kamu suka.');
+
+        $this->get('/ratings')
+            ->assertOk()
+            ->assertSee('data-page="ratings"', false)
+            ->assertSee('Rating dari sudut pandangmu.');
+    }
 }

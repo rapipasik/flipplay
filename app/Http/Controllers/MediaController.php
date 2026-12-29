@@ -38,6 +38,12 @@ class MediaController extends Controller
         }
 
         if ($request->hasFile('thumbnail')) {
+            $data['thumbnail_remote_url'] = null;
+            $data['thumbnail_source_url'] = null;
+            $data['thumbnail_credit'] = null;
+            $data['thumbnail_license'] = null;
+            $data['thumbnail_license_url'] = null;
+            $data['thumbnail_fit'] = 'cover';
             $data['thumbnail'] = $request->file('thumbnail')->store('thumbnails', 'public');
         }
 
@@ -70,6 +76,13 @@ class MediaController extends Controller
             if ($media->thumbnail) {
                 Storage::disk('public')->delete($media->thumbnail);
             }
+
+            $data['thumbnail_remote_url'] = null;
+            $data['thumbnail_source_url'] = null;
+            $data['thumbnail_credit'] = null;
+            $data['thumbnail_license'] = null;
+            $data['thumbnail_license_url'] = null;
+            $data['thumbnail_fit'] = 'cover';
             $data['thumbnail'] = $request->file('thumbnail')->store('thumbnails', 'public');
         }
 

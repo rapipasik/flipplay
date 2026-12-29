@@ -3,6 +3,7 @@ import './bootstrap';
 const API_BASE = `${window.location.origin}/api`;
 const TOKEN_KEY = 'flipplay_token';
 const USER_KEY = 'flipplay_user';
+const RATING_LABELS = ['Sangat buruk', 'Buruk', 'Cukup', 'Baik', 'Sangat baik'];
 const state = {
     token: localStorage.getItem(TOKEN_KEY),
     user: JSON.parse(localStorage.getItem(USER_KEY) || 'null'),
@@ -10,9 +11,11 @@ const state = {
     search: '',
     page: 1,
     lastPage: 1,
-    view: 'discover',
+    view: document.body.dataset.page || 'dashboard',
     media: [],
     collection: [],
+    ratings: [],
+    shareLinks: [],
     activeMedia: null,
 };
 
@@ -30,6 +33,8 @@ const elements = {
     authButton: document.querySelector('#auth-button'),
     profileButton: document.querySelector('#profile-button'),
     creatorButton: document.querySelector('#creator-add-button'),
+    nav: document.querySelector('.main-nav'),
+    menuToggle: document.querySelector('#menu-toggle'),
     backdrop: document.querySelector('#modal-backdrop'),
     modal: document.querySelector('#modal'),
     modalContent: document.querySelector('#modal-content'),
@@ -53,16 +58,17 @@ function mediaItems(payload) {
 }
 
 async function api(path, options = {}) {
-    const headers = { Accept: 'application/json', ...(options.headers || {}) };
-    if (state.token) headers.Authorization = `Bearer ${state.token}`;
-    if (options.body && !(options.body instanceof FormData)) {
+    const { anonymous = false, ...requestOptions } = options;
+    const headers = { Accept: 'application/json', ...(requestOptions.headers || {}) };
+    if (state.token && !anonymous) headers.Authorization = `Bearer ${state.token}`;
+    if (requestOptions.body && !(requestOptions.body instanceof FormData)) {
         headers['Content-Type'] = 'application/json';
-        options.body = JSON.stringify(options.body);
+        requestOptions.body = JSON.stringify(requestOptions.body);
     }
 
     let response;
     try {
-        response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+        response = await fetch(`${API_BASE}${path}`, { ...requestOptions, headers });
     } catch {
         throw new Error('Tidak dapat terhubung ke server. Pastikan Laravel sedang berjalan.');
     }
@@ -109,8 +115,9 @@ function updateSessionUI() {
         elements.authButton.classList.remove('hidden');
         elements.profileButton.classList.add('hidden');
     }
-    elements.creatorButton.classList.toggle('hidden', state.user?.role !== 'creator');
-    document.querySelector('#banner-action').textContent = state.user ? 'Lihat koleksi ↗' : 'Buat koleksi ↗';
+    elements.creatorButton.classList.toggle('hidden', state.user?.role !== 'creator' || state.view !== 'dashboard');
+    document.querySelector('#ratings-nav').classList.toggle('hidden', !state.user);
+    document.querySelector('#share-links-nav').classList.toggle('hidden', !state.user);
 }
 
 function setLoading() {
@@ -125,36 +132,63 @@ function detailSummary(media) {
         || (media.type === 'Anime' ? `${media.episodes || '—'} episode` : `${media.duration_minutes || '—'} menit`);
 }
 
+function ratingFor(mediaId) {
+    return state.ratings.find((rating) => Number(rating.media_id) === Number(mediaId));
+}
+
+function ratingStars(score) {
+    return Array.from({ length: 5 }, (_, index) => `<span class="${index < score ? 'filled' : ''}">★</span>`).join('');
+}
+
 function posterMarkup(media, index, detail = false, overlay = '') {
-    const className = detail ? 'detail-art' : `card-art art-${(index % 8) + 1}`;
+    const hasImage = Boolean(media.thumbnail_url);
+    const imageFit = media.thumbnail_fit === 'contain' ? ' fit-contain' : '';
+    const className = detail
+        ? `detail-art${hasImage ? ' has-image' : ''}${imageFit}`
+        : `card-art art-${(index % 8) + 1}${hasImage ? ' has-image' : ''}${imageFit}`;
     const title = escapeHtml(media.title || 'FlipPlay');
     const imageUrl = media.thumbnail_url;
     const image = imageUrl
         ? `<img src="${escapeHtml(imageUrl)}" alt="" loading="lazy" onerror="this.remove()">`
         : '';
+    const credit = media.thumbnail_source_url && media.thumbnail_credit
+        ? `<div class="image-credit">
+            <a data-action="image-credit" href="${escapeHtml(media.thumbnail_source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(media.thumbnail_credit)}</a>
+            ${media.thumbnail_license_url
+        ? `<a data-action="image-credit" href="${escapeHtml(media.thumbnail_license_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(media.thumbnail_license || 'License')}</a>`
+        : `<span>${escapeHtml(media.thumbnail_license || '')}</span>`}
+        </div>`
+        : '';
+    const fallbackArtwork = hasImage
+        ? ''
+        : '<span class="art-sun"></span><span class="art-horizon"></span><span class="art-figure"></span>';
     return `<div class="${className}" data-poster="${index}">
         ${image}
         ${overlay}
-        <span class="art-sun"></span><span class="art-horizon"></span><span class="art-figure"></span>
-        ${detail ? '' : `<span class="art-wordmark"><small>FLIPPLAY ORIGINALS</small>${title}</span>`}
+        ${credit}
+        ${fallbackArtwork}
+        ${detail || hasImage ? '' : `<span class="art-wordmark"><small>FLIPPLAY ORIGINALS</small>${title}</span>`}
     </div>`;
 }
 
 function cardMarkup(media, index) {
     const saved = state.collection.some((item) => Number(item.id) === Number(media.id));
+    const ownRating = ratingFor(media.id);
     const adminActions = state.user?.role === 'creator'
         ? `<div class="card-admin-actions">
             <button class="small-action" data-action="edit" data-id="${Number(media.id)}">Ubah</button>
             <button class="small-action" data-action="delete" data-id="${Number(media.id)}">Hapus</button>
         </div>`
         : '';
+    const ratingAction = `<button class="small-action rating-trigger" data-action="rate" data-id="${Number(media.id)}">${ownRating ? `${ownRating.rating} ★ · Ubah rating` : '☆ Beri rating'}</button>`;
     const overlay = `<span class="type-label">${escapeHtml(media.type)}</span>
         <button class="save-button${saved ? ' saved' : ''}" data-action="save" data-id="${Number(media.id)}" aria-label="${saved ? 'Hapus dari' : 'Simpan ke'} koleksi">${saved ? '♥' : '♡'}</button>`;
-    return `<article class="media-card" data-action="detail" data-id="${Number(media.id)}" tabindex="0" aria-label="Lihat ${escapeHtml(media.title)}">
+    return `<article class="media-card" style="--card-index:${index % 8}" data-action="detail" data-id="${Number(media.id)}" tabindex="0" aria-label="Lihat ${escapeHtml(media.title)}">
         ${posterMarkup(media, index, false, overlay)}
         <div class="card-copy">
             <div class="card-title-row"><h3 class="card-title">${escapeHtml(media.title)}</h3><span class="card-detail">${escapeHtml(detailSummary(media))}</span></div>
             <p class="card-genre">${escapeHtml(media.genre || 'Tanpa genre')}</p>
+            <div class="card-admin-actions">${ratingAction}<button class="small-action" data-action="create-share" data-id="${Number(media.id)}">↗ Bagikan</button></div>
             ${adminActions}
         </div>
     </article>`;
@@ -171,8 +205,78 @@ function renderMedia(items, { count = '', paginate = false } = {}) {
     elements.next.disabled = state.page >= state.lastPage;
 }
 
+function ratingCardMarkup(record, index) {
+    const media = record.media;
+    if (!media) return '';
+    const overlay = `<span class="type-label">${escapeHtml(media.type)}</span>`;
+    return `<article class="media-card rating-card" style="--card-index:${index % 8}" data-action="detail" data-id="${Number(media.id)}" tabindex="0" aria-label="Lihat rating untuk ${escapeHtml(media.title)}">
+        ${posterMarkup(media, index, false, overlay)}
+        <div class="card-copy">
+            <div class="card-title-row"><h3 class="card-title">${escapeHtml(media.title)}</h3><span class="card-detail">${escapeHtml(detailSummary(media))}</span></div>
+            <p class="card-genre">${escapeHtml(media.genre || 'Tanpa genre')}</p>
+            <div class="rating-summary"><span class="rating-stars">${ratingStars(record.rating)}</span><strong>${record.rating}/5</strong><span>${RATING_LABELS[record.rating - 1]}</span></div>
+            <div class="card-admin-actions">
+                <button class="small-action" data-action="edit-rating" data-id="${Number(record.id)}">Ubah rating</button>
+                <button class="small-action" data-action="delete-rating" data-id="${Number(record.id)}">Hapus rating</button>
+            </div>
+        </div>
+    </article>`;
+}
+
+function renderRatings() {
+    const filtered = state.ratings.filter((record) => {
+        const media = record.media;
+        if (!media) return false;
+        const matchesType = !state.type || media.type === state.type;
+        const matchesSearch = !state.search || media.title.toLowerCase().includes(state.search.toLowerCase());
+        return matchesType && matchesSearch;
+    });
+    elements.grid.innerHTML = filtered.map(ratingCardMarkup).join('');
+    elements.empty.classList.toggle('hidden', filtered.length > 0);
+    elements.grid.classList.toggle('hidden', filtered.length === 0);
+    elements.count.textContent = `${filtered.length} rating`;
+    elements.pagination.classList.add('hidden');
+}
+
+function shareLinkMarkup(link, index) {
+    const media = link.media || {};
+    const expired = new Date(link.expires_at).getTime() <= Date.now();
+    const status = link.revoked_at ? 'Dicabut' : (expired ? 'Kedaluwarsa' : 'Aktif');
+    const expiry = new Date(link.expires_at).toLocaleString('id-ID', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+    });
+    const overlay = `<span class="type-label">${escapeHtml(media.type || 'MEDIA')}</span>`;
+
+    return `<article class="media-card share-link-card" style="--card-index:${index % 8}">
+        ${posterMarkup(media, index, false, overlay)}
+        <div class="card-copy">
+            <div class="card-title-row"><h3 class="card-title">${escapeHtml(media.title || 'Media dihapus')}</h3></div>
+            <p class="card-genre">${escapeHtml(media.genre || '')}</p>
+            <p class="share-link-expiry ${link.revoked_at || expired ? 'inactive' : ''}">${status} · Berakhir ${escapeHtml(expiry)}</p>
+            <div class="card-admin-actions">
+                <button class="small-action" data-action="copy-share-url" data-url="${escapeHtml(link.url)}">Salin tautan</button>
+                ${link.revoked_at ? '' : `<button class="small-action" data-action="revoke-share" data-token="${escapeHtml(link.token)}">Cabut</button>`}
+            </div>
+        </div>
+    </article>`;
+}
+
+function renderShareLinks() {
+    const filtered = state.shareLinks.filter((link) => {
+        const media = link.media || {};
+        return (!state.type || media.type === state.type)
+            && (!state.search || media.title.toLowerCase().includes(state.search.toLowerCase()));
+    });
+    elements.grid.innerHTML = filtered.map(shareLinkMarkup).join('');
+    elements.empty.classList.toggle('hidden', filtered.length > 0);
+    elements.grid.classList.toggle('hidden', filtered.length === 0);
+    elements.count.textContent = `${filtered.length} tautan`;
+    elements.pagination.classList.add('hidden');
+}
+
 async function loadCatalog() {
-    state.view = 'discover';
+    state.view = 'dashboard';
     setActiveNav();
     elements.title.textContent = 'Jelajahi koleksi';
     elements.description.textContent = 'Ada dunia baru yang menunggumu.';
@@ -214,6 +318,45 @@ async function loadCollection() {
     }
 }
 
+async function loadRatings() {
+    state.view = 'ratings';
+    setActiveNav();
+    if (!state.user) {
+        openAuth('login', 'Masuk untuk melihat rating yang kamu berikan.');
+        return;
+    }
+    elements.title.textContent = 'Rating saya';
+    elements.description.textContent = 'Nilai yang pernah kamu berikan untuk setiap cerita.';
+    setLoading();
+    try {
+        const payload = await api('/ratings');
+        state.ratings = mediaItems(payload);
+        renderRatings();
+    } catch (error) {
+        showEmptyError(error.message);
+    }
+}
+
+async function loadShareLinks() {
+    state.view = 'share-links';
+    setActiveNav();
+    if (!state.user) {
+        openAuth('login', 'Masuk untuk melihat dan mengelola tautan milikmu.');
+        return;
+    }
+
+    elements.title.textContent = 'Tautan saya';
+    elements.description.textContent = 'Tautan yang kedaluwarsa tetap tersimpan sampai kamu mencabutnya.';
+    setLoading();
+    try {
+        const payload = await api('/share-links');
+        state.shareLinks = mediaItems(payload);
+        renderShareLinks();
+    } catch (error) {
+        showEmptyError(error.message);
+    }
+}
+
 function showEmptyError(message) {
     elements.grid.innerHTML = '';
     elements.grid.classList.add('hidden');
@@ -227,13 +370,15 @@ function showEmptyError(message) {
 
 function setActiveNav() {
     document.querySelectorAll('.nav-link').forEach((link) => {
-        link.classList.toggle('active', link.dataset.view === state.view);
+        link.classList.toggle('active', link.dataset.navPage === state.view);
     });
-    document.querySelector('#banner-action').textContent = state.user ? 'Lihat koleksi ↗' : 'Buat koleksi ↗';
 }
 
 function refreshCurrentView() {
-    return state.view === 'collection' ? loadCollection() : loadCatalog();
+    if (state.view === 'collection') return loadCollection();
+    if (state.view === 'ratings') return loadRatings();
+    if (state.view === 'share-links') return loadShareLinks();
+    return loadCatalog();
 }
 
 function openAuth(mode = 'login', notice = '') {
@@ -259,8 +404,10 @@ function openProfile() {
         <div class="profile-avatar">${escapeHtml(name.charAt(0).toUpperCase())}</div>
         <h2 id="modal-title">${name}</h2><p>${email}<br>${roleLabel}</p>
         <div class="profile-actions">
-            ${state.user?.role === 'creator' ? '<button class="button button-quiet" data-action="creator-view">Buka Creator Studio</button>' : ''}
-            <button class="button button-quiet" data-action="profile-collection">Lihat koleksi saya</button>
+            ${state.user?.role === 'creator' ? '<a class="button button-quiet" href="/dashboard">Buka Creator Studio</a>' : ''}
+            <a class="button button-quiet" href="/collection">Lihat koleksi saya</a>
+            <a class="button button-quiet" href="/ratings">Lihat rating saya</a>
+            <a class="button button-quiet" href="/share-links">Kelola tautan saya</a>
             <button class="button button-quiet" data-action="logout">Keluar dari akun</button>
         </div>
     </div>`);
@@ -272,6 +419,7 @@ async function openDetail(id) {
         const media = payload.data || payload;
         state.activeMedia = media;
         const saved = state.collection.some((item) => Number(item.id) === Number(media.id));
+        const ownRating = ratingFor(media.id);
         showModal(`<div class="eyebrow section-eyebrow">${escapeHtml(media.type || 'CERITA')}</div>
             <div class="detail-layout">
                 ${posterMarkup(media, Number(media.id), true)}
@@ -279,12 +427,56 @@ async function openDetail(id) {
                     <h2 id="modal-title">${escapeHtml(media.title)}</h2>
                     <p>${escapeHtml(media.genre || 'Cerita pilihan FlipPlay')}</p>
                     <div class="detail-meta"><span>${escapeHtml(media.type)}</span><span>${escapeHtml(detailSummary(media))}</span></div>
-                    <button class="button button-primary" data-action="save" data-id="${Number(media.id)}">${saved ? '♥ Tersimpan' : '♡ Simpan cerita'}</button>
+                    ${ownRating ? `<div class="rating-summary"><span class="rating-stars">${ratingStars(ownRating.rating)}</span><strong>${ownRating.rating}/5</strong></div>` : ''}
+                    <div class="detail-actions">
+                        <button class="button button-primary" data-action="rate" data-id="${Number(media.id)}">${ownRating ? 'Ubah rating' : '☆ Beri rating'}</button>
+                        <button class="button button-quiet" data-action="save" data-id="${Number(media.id)}">${saved ? '♥ Tersimpan' : '♡ Simpan cerita'}</button>
+                        <button class="button button-quiet" data-action="create-share" data-id="${Number(media.id)}">↗ Buat tautan</button>
+                    </div>
                 </div>
             </div>`);
     } catch (error) {
         toast(error.message, true);
     }
+}
+
+async function openRatingEditor(mediaId, existingRating = ratingFor(mediaId)) {
+    if (!state.user) {
+        openAuth('login', 'Masuk untuk memberi rating pada cerita.');
+        return;
+    }
+
+    let media = state.media.find((item) => Number(item.id) === Number(mediaId))
+        || state.collection.find((item) => Number(item.id) === Number(mediaId))
+        || existingRating?.media;
+    if (!media) {
+        try {
+            const payload = await api(`/media/${Number(mediaId)}`);
+            media = payload.data || payload;
+        } catch (error) {
+            toast(error.message, true);
+            return;
+        }
+    }
+
+    showModal(`<div class="eyebrow section-eyebrow">RATING PRIBADI</div>
+        <h1 class="modal-heading" id="modal-title">${existingRating ? 'Ubah rating.' : 'Bagaimana ceritanya?'}</h1>
+        <p class="modal-subtitle">${escapeHtml(media.title)} · Beri nilai dari 1 sampai 5.</p>
+        <form class="form-stack" id="rating-form" data-media-id="${Number(media.id)}" data-rating-id="${existingRating ? Number(existingRating.id) : ''}">
+            <fieldset class="rating-picker">
+                <legend>Pilih nilai rating</legend>
+                ${RATING_LABELS.map((label, index) => {
+                    const value = index + 1;
+                    return `<label class="rating-option">
+                        <input type="radio" name="rating" value="${value}"${Number(existingRating?.rating) === value ? ' checked' : ''} required>
+                        <span>${value}</span><small>${label}</small>
+                    </label>`;
+                }).join('')}
+            </fieldset>
+            <p class="form-message hidden" id="form-message"></p>
+            <button class="button button-primary form-submit" type="submit">${existingRating ? 'Simpan perubahan' : 'Kirim rating'} <span>↗</span></button>
+            ${existingRating ? `<button class="button button-quiet form-submit" type="button" data-action="delete-rating" data-id="${Number(existingRating.id)}">Hapus rating</button>` : ''}
+        </form>`);
 }
 
 function openMediaForm(media = null) {
@@ -309,9 +501,48 @@ function clearSession() {
     state.token = null;
     state.user = null;
     state.collection = [];
+    state.ratings = [];
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     updateSessionUI();
+}
+
+async function submitRating(form) {
+    const ratingId = form.dataset.ratingId;
+    const mediaId = Number(form.dataset.mediaId);
+    const selected = new FormData(form).get('rating');
+    const submit = form.querySelector('[type=submit]');
+    const message = form.querySelector('#form-message');
+    submit.disabled = true;
+    submit.textContent = 'Menyimpan...';
+    message.classList.add('hidden');
+    try {
+        await api(ratingId ? `/ratings/${Number(ratingId)}` : '/ratings', {
+            method: ratingId ? 'PUT' : 'POST',
+            body: ratingId ? { rating: Number(selected) } : { media_id: mediaId, rating: Number(selected) },
+        });
+        closeModal();
+        toast(ratingId ? 'Rating berhasil diperbarui.' : 'Rating berhasil disimpan.');
+        await loadRatingsIfNeeded();
+        await refreshCurrentView();
+    } catch (error) {
+        message.textContent = error.message;
+        message.classList.remove('hidden');
+        submit.disabled = false;
+        submit.textContent = ratingId ? 'Simpan perubahan ↗' : 'Kirim rating ↗';
+    }
+}
+
+async function deleteRating(id) {
+    try {
+        await api(`/ratings/${Number(id)}`, { method: 'DELETE' });
+        state.ratings = state.ratings.filter((rating) => Number(rating.id) !== Number(id));
+        closeModal();
+        toast('Rating berhasil dihapus.');
+        await refreshCurrentView();
+    } catch (error) {
+        toast(error.message, true);
+    }
 }
 
 async function saveToCollection(id) {
@@ -367,6 +598,7 @@ async function submitAuth(form) {
         closeModal();
         toast(`Selamat datang, ${state.user.name}!`);
         await loadCollectionIfNeeded();
+        await loadRatingsIfNeeded();
         await refreshCurrentView();
     } catch (error) {
         message.textContent = error.message;
@@ -381,6 +613,16 @@ async function loadCollectionIfNeeded() {
     try {
         const payload = await api(`/users/${Number(state.user.id)}/collection`);
         state.collection = mediaItems(payload.collection);
+    } catch (error) {
+        if (state.token) toast(error.message, true);
+    }
+}
+
+async function loadRatingsIfNeeded() {
+    if (!state.user || !state.token) return;
+    try {
+        const payload = await api('/ratings');
+        state.ratings = mediaItems(payload);
     } catch (error) {
         if (state.token) toast(error.message, true);
     }
@@ -430,6 +672,43 @@ async function deleteMedia(id) {
     }
 }
 
+async function createShareLink(mediaId) {
+    if (!state.user) {
+        openAuth('login', 'Masuk untuk membuat tautan berbagi.');
+        return;
+    }
+
+    try {
+        const payload = await api('/share-links', {
+            method: 'POST',
+            body: { media_id: Number(mediaId) },
+        });
+        const link = payload.data;
+        showModal(`<div class="eyebrow section-eyebrow">TAUTAN BERHASIL DIBUAT</div>
+            <h1 class="modal-heading" id="modal-title">Bagikan cerita ini.</h1>
+            <p class="modal-subtitle">${escapeHtml(link.media.title)} · Berlaku sampai ${escapeHtml(new Date(link.expires_at).toLocaleString('id-ID'))}.</p>
+            <div class="share-url-row">
+                <input id="share-url" type="text" value="${escapeHtml(link.url)}" readonly aria-label="Tautan berbagi">
+                <button class="button button-primary" data-action="copy-share-url" data-url="${escapeHtml(link.url)}">Salin</button>
+            </div>`);
+        toast('Tautan berbagi berlaku selama 24 jam.');
+        if (state.view === 'share-links') await loadShareLinks();
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
+async function revokeShareLink(token) {
+    if (!window.confirm('Cabut tautan ini? Tautan tidak dapat dibuka lagi.')) return;
+    try {
+        await api(`/share-links/${encodeURIComponent(token)}`, { method: 'DELETE' });
+        toast('Tautan berhasil dicabut.');
+        await loadShareLinks();
+    } catch (error) {
+        toast(error.message, true);
+    }
+}
+
 document.addEventListener('click', async (event) => {
     const action = event.target.closest('[data-action]');
     if (action) {
@@ -439,6 +718,19 @@ document.addEventListener('click', async (event) => {
             event.stopPropagation();
             await saveToCollection(id);
         }
+        if (name === 'rate') {
+            event.stopPropagation();
+            await openRatingEditor(id);
+        }
+        if (name === 'edit-rating') {
+            event.stopPropagation();
+            const rating = state.ratings.find((item) => Number(item.id) === Number(id));
+            if (rating) await openRatingEditor(rating.media_id, rating);
+        }
+        if (name === 'delete-rating') {
+            event.stopPropagation();
+            if (window.confirm('Hapus rating ini?')) await deleteRating(id);
+        }
         if (name === 'edit') {
             event.stopPropagation();
             await editMedia(id);
@@ -447,22 +739,24 @@ document.addEventListener('click', async (event) => {
             event.stopPropagation();
             await deleteMedia(id);
         }
+        if (name === 'create-share') {
+            event.stopPropagation();
+            await createShareLink(id);
+        }
+        if (name === 'copy-share-url') {
+            event.stopPropagation();
+            try {
+                await navigator.clipboard.writeText(action.dataset.url);
+                toast('Tautan berhasil disalin.');
+            } catch {
+                toast('Tidak dapat menyalin tautan. Silakan salin secara manual.', true);
+            }
+        }
+        if (name === 'revoke-share') {
+            event.stopPropagation();
+            await revokeShareLink(action.dataset.token);
+        }
         if (name === 'auth-switch') openAuth(action.dataset.mode);
-        if (name === 'profile-collection') {
-            closeModal();
-            state.type = '';
-            state.search = '';
-            elements.search.value = '';
-            document.querySelectorAll('.filter-chip').forEach((chip) => chip.classList.toggle('selected', !chip.dataset.type));
-            await loadCollection();
-            document.querySelector('#discover').scrollIntoView({ behavior: 'smooth' });
-        }
-        if (name === 'creator-view') {
-            closeModal();
-            state.view = 'discover';
-            setActiveNav();
-            document.querySelector('#discover').scrollIntoView({ behavior: 'smooth' });
-        }
         if (name === 'logout') {
             try {
                 if (state.token) await api('/auth/logout', { method: 'POST' });
@@ -472,7 +766,7 @@ document.addEventListener('click', async (event) => {
             clearSession();
             closeModal();
             toast('Kamu sudah keluar dari akun.');
-            if (state.view === 'collection') await loadCatalog();
+            if (state.view !== 'dashboard') window.location.assign('/dashboard');
             else renderMedia(state.media, { count: `${state.media.length} cerita`, paginate: state.lastPage > 1 });
         }
         return;
@@ -480,17 +774,10 @@ document.addEventListener('click', async (event) => {
 
     if (event.target === elements.backdrop || event.target.closest('#modal-close')) closeModal();
     if (event.target.closest('.nav-link')) {
-        const link = event.target.closest('.nav-link');
-        event.preventDefault();
-        if (link.dataset.view === 'collection') await loadCollection();
-        else {
-            state.type = '';
-            state.search = '';
-            state.page = 1;
-            elements.search.value = '';
-            document.querySelectorAll('.filter-chip').forEach((chip) => chip.classList.toggle('selected', !chip.dataset.type));
-            await loadCatalog();
-        }
+        elements.nav.classList.remove('open');
+        elements.menuToggle.setAttribute('aria-expanded', 'false');
+        elements.menuToggle.setAttribute('aria-label', 'Buka navigasi');
+        return;
     }
     const filter = event.target.closest('.filter-chip');
     if (filter) {
@@ -509,6 +796,10 @@ document.addEventListener('submit', async (event) => {
     if (event.target.id === 'media-form') {
         event.preventDefault();
         await submitMedia(event.target);
+    }
+    if (event.target.id === 'rating-form') {
+        event.preventDefault();
+        await submitRating(event.target);
     }
 });
 
@@ -545,8 +836,14 @@ elements.next.addEventListener('click', () => {
 document.querySelector('#auth-button').addEventListener('click', () => openAuth());
 elements.profileButton.addEventListener('click', openProfile);
 elements.creatorButton.addEventListener('click', () => openMediaForm());
-document.querySelector('#banner-action').addEventListener('click', () => {
-    if (state.user) loadCollection();
+elements.menuToggle.addEventListener('click', () => {
+    const isOpen = elements.nav.classList.toggle('open');
+    elements.menuToggle.setAttribute('aria-expanded', String(isOpen));
+    elements.menuToggle.setAttribute('aria-label', isOpen ? 'Tutup navigasi' : 'Buka navigasi');
+});
+document.querySelector('#footer-account').addEventListener('click', (event) => {
+    event.preventDefault();
+    if (state.user) openProfile();
     else openAuth('register');
 });
 document.querySelector('#reset-filters').addEventListener('click', () => {
@@ -571,6 +868,12 @@ document.addEventListener('keydown', (event) => {
 });
 
 async function initialize() {
+    const requestedType = new URLSearchParams(window.location.search).get('type');
+    state.type = ['Anime', 'Film'].includes(requestedType) ? requestedType : '';
+    document.querySelectorAll('.filter-chip').forEach((chip) => {
+        chip.classList.toggle('selected', chip.dataset.type === state.type);
+    });
+
     updateSessionUI();
     if (state.token) {
         try {
@@ -582,8 +885,12 @@ async function initialize() {
         }
         updateSessionUI();
         if (state.token) await loadCollectionIfNeeded();
+        await loadRatingsIfNeeded();
     }
-    await loadCatalog();
+    if (state.view === 'collection') await loadCollection();
+    else if (state.view === 'ratings') await loadRatings();
+    else if (state.view === 'share-links') await loadShareLinks();
+    else await loadCatalog();
 }
 
 initialize();
